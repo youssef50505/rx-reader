@@ -237,6 +237,17 @@ def parse_reading(raw: str) -> Reading:
     raise ContractError(f"{detail} ({describe_shape(raw)})")
 
 
+def reading_from_dict(data: dict[str, Any], raw: str = "") -> Reading:
+    """يعيد بناء قراءة من JSON متحلّل (الكاش) بنفس التحقق الصارم.
+
+    الكاش ملف على الديسك، فأي شكل تاني (ملف قديم، ملف اتعدّل) بيتحسب فاشل
+    وبيتعاد السؤال بدل ما يتلبس على القراءة.
+    """
+    if not isinstance(data, dict):
+        raise ContractError("cached reading is not an object")
+    return _reading_from_dict(data, raw)
+
+
 def coerce_reading(data: dict[str, Any]) -> Reading:
     """للتصحيحات اللي جاية من المستخدم: نفس الشكل، من غير RX block.
 

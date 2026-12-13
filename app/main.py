@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import BASE_DIR, load_settings
 from app.core.cache import Cache
 from app.core.examples import ExampleStore
+from app.core.retention import sweep
 from app.core.validate import MedicineDB
 from app.providers import build_providers
 from app.routes import corrections, health, read
@@ -26,6 +29,30 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("roshtaty")
 
 WEB_DIR = BASE_DIR / "web"
+
+
+def _sweep(settings, state):
+    return sweep(
+        settings.sessions_dir,
+        state.store.directory,
+        state.cache,
+        settings.session_retention_days,
+        settings.pending_retention_hours,
+    )
+
+
+async def _sweep_loop(settings, app: FastAPI) -> None:
+    """تنظيف دوري: البيانات الطبية ما تفضلش على الديسك بعد المدة المحددة."""
+    interval = max(1, settings.retention_sweep_hours) * 3600
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            report = _sweep(settings, app.state)
+        except Exception:  # noqa: BLE001 - التنظيف مايوقعش السيرفر
+            logger.exception("retention sweep failed")
+            continue
+        if report.removed:
+            logger.info("retention sweep: %s", report.as_dict())
 
 
 @asynccontextmanager
@@ -62,10 +89,24 @@ async def lifespan(app: FastAPI):
         )
 
     app.state.store = ExampleStore(settings.examples_dir)
-    app.state.cache = Cache(settings.cache_dir, enabled=True)
+    app.state.cache = Cache(
+        settings.cache_dir,
+        ttl_days=settings.cache_ttl_days,
+        enabled=settings.cache_enabled,
+    )
     settings.sessions_dir.mkdir(parents=True, exist_ok=True)
 
-    yield
+    # الاحتفاظ: تنظيف مرة عند التشغيل، وبعدها كل RETENTION_SWEEP_HOURS ساعة
+    app.state.retention = _sweep(settings, app.state)
+    logger.info("retention sweep at startup: %s", app.state.retention.as_dict())
+    sweeper = asyncio.create_task(_sweep_loop(settings, app))
+
+    try:
+        yield
+    finally:
+        sweeper.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sweeper
 
 
 app = FastAPI(title="Roshtaty v2", version="0.1.0", lifespan=lifespan)

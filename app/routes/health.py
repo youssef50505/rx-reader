@@ -38,6 +38,13 @@ async def health(request: Request):
         },
         "privacy": {
             "store_raw": settings.store_raw,
+            "cache_enabled": settings.cache_enabled,
             "delete_image_after": settings.delete_image_after,
+        },
+        "retention": {
+            "session_days": settings.session_retention_days,
+            "pending_hours": settings.pending_retention_hours,
+            "cache_days": settings.cache_ttl_days,
+            "sweep_hours": settings.retention_sweep_hours,
         },
     }

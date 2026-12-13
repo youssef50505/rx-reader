@@ -1,7 +1,12 @@
 """الكاش عشان الصورة ما تدفعش مرتين (القسم 9).
 
-المفتاح = SHA-256 لبايتات الصورة بعد التجهيز + PROMPT_VERSION + provider + model.
-الصورة نفسها مش بتتخزن في الكاش في وضع الخصوصية الافتراضي: JSON بس.
+المفتاح = SHA-256 لبايتات الصورة بعد التجهيز + PROMPT_VERSION + provider +
+model + بصمة الـ prompt كامل (بما فيه أمثلة الـ few-shot). من غير البصمة دي،
+أول ما يتحفظ تصحيح الـ prompt يتغير والكاش بيرجّع قراءة قديمة اتعملت بغير
+الأمثلة الجديدة.
+
+اللي بيتخزن قراءة متحللة (نفس حمولة الرد)، مش نص الـ provider الخام: النص
+الخام بيتخزن بس لما `STORE_RAW=true` صريحًا. الصورة نفسها مش بتتخزن أبدًا.
 """
 
 from __future__ import annotations
@@ -15,6 +20,20 @@ from typing import Any
 TTL_DAYS = 30
 
 
+def prompt_fingerprint(prompt: str, example_images: list[bytes] | None = None) -> str:
+    """بصمة الـ prompt كامل + صور الأمثلة: أي تغيير فيهم يغيّر مفتاح الكاش.
+
+    نص الـ prompt لوحده مش كفاية: صور الأمثلة بتتبعت جنبه كصور، فمثال جديد
+    بنفس النص القديم لسه بيغيّر اللي الموديل بيشوفه.
+    """
+    digest = hashlib.sha256()
+    digest.update((prompt or "").encode("utf-8"))
+    for image in example_images or []:
+        digest.update(b"\x00")
+        digest.update(hashlib.sha256(image).digest())
+    return digest.hexdigest()
+
+
 class Cache:
     def __init__(self, directory: str | Path, ttl_days: int = TTL_DAYS, enabled: bool = True):
         self.directory = Path(directory)
@@ -24,8 +43,14 @@ class Cache:
             self.directory.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
-    def make_key(image_sha256: str, prompt_version: str, provider: str, model: str) -> str:
-        material = "|".join([image_sha256, prompt_version, provider, model])
+    def make_key(
+        image_sha256: str,
+        prompt_version: str,
+        provider: str,
+        model: str,
+        prompt_fingerprint: str = "",
+    ) -> str:
+        material = "|".join([image_sha256, prompt_version, provider, model, prompt_fingerprint])
         return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
     def _path(self, key: str) -> Path:

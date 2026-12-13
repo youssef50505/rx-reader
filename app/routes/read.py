@@ -14,8 +14,8 @@ import uuid
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 
 from app.config import read_prompt
-from app.contract import ContractError, parse_reading
-from app.core.cache import Cache
+from app.contract import ContractError, parse_reading, reading_from_dict
+from app.core.cache import Cache, prompt_fingerprint
 from app.core.consensus import ProviderAnswer, UnclearItem, compare, confidence_for
 from app.core.examples import IMAGE_CONSENTS, build_prompt, now_iso, select_examples
 from app.core.image import ImageRejected, prepare_image, quality_report
@@ -63,6 +63,23 @@ def _summarise_failure(answers: list[ProviderAnswer]) -> str:
     return _ERROR_MESSAGES["service"]
 
 
+def _cached_reading(cached: dict) -> object | None:
+    """القراءة من مدخل كاش: الشكل الجديد (قراءة متحللة) أو القديم (نص خام)."""
+    stored = cached.get("reading")
+    if isinstance(stored, dict):
+        try:
+            return reading_from_dict(stored)
+        except ContractError:
+            return None
+    legacy = cached.get("raw")
+    if isinstance(legacy, str):
+        try:
+            return parse_reading(legacy)
+        except ContractError:
+            return None
+    return None
+
+
 async def _ask_one(
     provider,
     prompt: str,
@@ -71,22 +88,21 @@ async def _ask_one(
     cache: Cache,
     prompt_version: str,
     image_sha: str,
+    cache_scope: str,
+    store_raw: bool,
 ) -> tuple[ProviderAnswer, bool]:
     """قراءة واحدة: من الكاش لو موجودة، وإلا استدعاء الـ provider."""
-    key = Cache.make_key(image_sha, prompt_version, provider.name, provider.model)
+    key = Cache.make_key(image_sha, prompt_version, provider.name, provider.model, cache_scope)
     cached = cache.get(key)
-    if cached is not None:
-        try:
-            reading = parse_reading(cached["raw"])
-        except (ContractError, KeyError):
-            reading = None
+    if isinstance(cached, dict):
+        reading = _cached_reading(cached)
         if reading is not None:
             return (
                 ProviderAnswer(
                     provider=provider.name,
                     model=provider.model,
                     reading=reading,
-                    latency_ms=int(cached.get("latency_ms", 0)),
+                    latency_ms=int(cached.get("latency_ms", 0) or 0),
                 ),
                 True,
             )
@@ -126,7 +142,12 @@ async def _ask_one(
     if reading.stripped_keys:
         logger.info("%s extra keys removed: %s", provider.name, reading.stripped_keys)
 
-    cache.set(key, {"raw": result.raw_text, "latency_ms": result.latency_ms})
+    # نص الـ provider الخام بيتخزن بس لو STORE_RAW=true صريحًا. الافتراضي
+    # قراءة متحللة، عشان الكاش ما يبقاش نسخة تانية من رد الموديل على الديسك.
+    entry: dict = {"reading": reading.as_dict(), "latency_ms": result.latency_ms}
+    if store_raw:
+        entry["raw"] = result.raw_text
+    cache.set(key, entry)
     return (
         ProviderAnswer(
             provider=provider.name,
@@ -199,6 +220,8 @@ async def read_prescription(
         store.records(), features, settings.max_examples, use_features=False
     )
     prompt, example_images = build_prompt(base_prompt, examples, store)
+    # بصمة الـ prompt كامل: أمثلة جديدة = مفتاح كاش جديد (مفيش قراءة قديمة ترجع)
+    cache_scope = prompt_fingerprint(prompt, example_images)
 
     tasks = [
         asyncio.create_task(
@@ -210,6 +233,8 @@ async def read_prescription(
                 cache,
                 settings.prompt_version,
                 prepared.sha256,
+                cache_scope,
+                settings.store_raw,
             )
         )
         for provider in providers

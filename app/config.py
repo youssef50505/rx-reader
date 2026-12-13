@@ -84,7 +84,13 @@ class Settings:
     meds_db_path: Path = BASE_DIR / "app" / "data" / "medicines.db"
     examples_dir: Path = BASE_DIR / "app" / "data" / "examples"
     cache_dir: Path = BASE_DIR / "cache"
+    cache_enabled: bool = True
+    cache_ttl_days: int = 30
     sessions_dir: Path = BASE_DIR / "app" / "data" / "sessions"
+    # الاحتفاظ: بعد المدة دي الملف بيتشال من الديسك
+    session_retention_days: int = 7
+    pending_retention_hours: int = 24
+    retention_sweep_hours: int = 6
     store_raw: bool = False
     delete_image_after: bool = True
 
@@ -121,7 +127,12 @@ def load_settings() -> Settings:
         meds_db_path=_path("MEDS_DB_PATH", "app/data/medicines.db"),
         examples_dir=_path("EXAMPLES_DIR", "app/data/examples"),
         cache_dir=_path("CACHE_DIR", "cache"),
+        cache_enabled=_bool("CACHE_ENABLED", True),
+        cache_ttl_days=_int("CACHE_TTL_DAYS", 30),
         sessions_dir=_path("SESSIONS_DIR", "app/data/sessions"),
+        session_retention_days=_int("SESSION_RETENTION_DAYS", 7),
+        pending_retention_hours=_int("PENDING_RETENTION_HOURS", 24),
+        retention_sweep_hours=_int("RETENTION_SWEEP_HOURS", 6),
         store_raw=_bool("STORE_RAW", False),
         delete_image_after=_bool("DELETE_IMAGE_AFTER", True),
         mock_mode=_str("MOCK_MODE", "auto").lower(),

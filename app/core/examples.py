@@ -81,7 +81,26 @@ class ExampleStore:
             removable.append((record.get("created_at", ""), path))
         removable.sort(key=lambda item: item[0])
         for _created, path in removable[: len(paths) - self.max_library]:
+            # السجل وصورته بيشيلوا مع بعض: صورة أسئلتها اتمسحت بيانات ملهاش لازمة
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                record = {}
+            self._remove_image(record.get("image_path"))
             path.unlink(missing_ok=True)
+
+    def _remove_image(self, image_path: Any) -> None:
+        """بيمسح صورة المثال بس لو جوّه مجلد المكتبة (مش أي مسار على الجهاز)."""
+        if not image_path:
+            return
+        try:
+            candidate = Path(str(image_path)).resolve()
+            root = self.directory.resolve()
+        except OSError:
+            return
+        if candidate.parent != root:
+            return
+        candidate.unlink(missing_ok=True)
 
 
 def arabic_ratio(text: str) -> float:
@@ -206,12 +225,17 @@ def build_fewshot_block(examples: list[dict[str, Any]], store: ExampleStore | No
         consent = record.get("consent") or "none"
         image_path = record.get("image_path")
         image_bytes: bytes | None = None
-        if consent in IMAGE_CONSENTS and image_path:
+        if consent in IMAGE_CONSENTS and image_path and store is not None:
+            # الصورة بتتبعت بس لو جوّه مجلد المكتبة: مسار برّه المجلد مش محل ثقة
             path = Path(image_path)
-            if not path.is_absolute() and store is not None:
+            if not path.is_absolute():
                 path = store.directory / path.name
-            if path.exists():
-                image_bytes = path.read_bytes()
+            try:
+                resolved = path.resolve()
+                if resolved.parent == store.directory.resolve() and resolved.exists():
+                    image_bytes = resolved.read_bytes()
+            except OSError:
+                image_bytes = None
         label = "image attached" if image_bytes is not None else "no image, text only"
         lines.append(f"EXAMPLE {index} ({label})")
         lines.append(dump_contract(_reading_from(record.get("corrected_result") or {})))
