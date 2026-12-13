@@ -94,7 +94,11 @@ class ExampleStore:
         if not image_path:
             return
         try:
-            candidate = Path(str(image_path)).resolve()
+            candidate = Path(str(image_path))
+            if not candidate.is_absolute():
+                # المسار في السجل ممكن يكون نسبي لمجلد المكتبة
+                candidate = self.directory / candidate
+            candidate = candidate.resolve()
             root = self.directory.resolve()
         except OSError:
             return
